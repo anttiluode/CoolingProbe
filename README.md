@@ -37,8 +37,27 @@ Design proposed by Gemini; predictions written before training: [PREDICTIONS_ROP
 
 `python rope.py` (6 trainings, about 14 minutes on a CPU), `python analyse_rope.py`.
 
+## Part 3: a pretrained language model, no training
+Predictions written before running: [PREDICTIONS_PRETRAINED.md](PREDICTIONS_PRETRAINED.md). For a pure clock, training slow and testing at normal speed equals training normally and testing fast, so a pretrained model can be probed by multiplying its rotary frequencies by s at inference only. Model: Qwen3-1.7B (on CPU, attention read directly). At s = 1 the probe finds 6 previous-token heads (over half their attention on offset 1, on random tokens) and 14 induction heads (over 30% on the token after the earlier copy, on a repeated random sequence); induction accuracy 96%.
+
+| s | Previous-token heads, peak offset (prediction 1/s) | Induction heads, shift from target | Induction accuracy | Low-band-only scaling: peak offset |
+|---|---|---|---|---|
+| 0.67 | 1.34 (1.49) | +0.14 (worst head 0.68) | 82% | 0.99 |
+| 0.8 | 1.09 (1.25) | -0.01 | 96% | 0.99 |
+| 1 | 0.99 | -0.05 | 96% | 0.99 |
+| 1.25 | 0.95 (0.80) | -0.08 | 97% | 0.99 |
+| 1.5 | 0.92 (0.67) | -0.10 | 98% | 0.99 |
+
+Against the predictions:
+1. **Holds by its criterion, short in size.** The previous-token heads move the predicted way at every s (mean error 0.18 tokens, limit 0.3), but by only 40-60% of 1/s. Likely partly the measure: tokens sit at whole offsets, and the neighbours of offset 1 are the token itself and offset 2, so an interpolated peak cannot travel far. Not tested.
+2. **Holds on average.** Induction heads stay on their target (mean shift at most 0.14 tokens); one head moves 0.68 at s = 0.67.
+3. **Holds strongly.** Scaling only the slow rotary pairs (wavelength over 64 tokens) does not move the previous-token heads at all: they read position from the fast pairs.
+4. **Partly.** Accuracy at 0.8 and 1.25 is within 15 points (96%, 97%) and drops at 0.67 (82%), but not at 1.5 (98%). Speeding the rotation up costs nothing here; slowing it down does.
+
+So the probe works on a real model without training: one inference-time knob separates heads that read position (they move, and only through the fast rotary pairs) from heads that read content (they stay). It is one model, two head types, and small random-token tests. `python pretrained.py` (needs Qwen/Qwen3-1.7B in the Hugging Face cache; about 3 minutes on a CPU once loaded).
+
 ## What it does not show
-This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer. Whether the law separates clock from content in Mamba (input-dependent step) or in large trained models is untested. Those are the next steps if this direction is worth pursuing.
+This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer and part 3 one pretrained 1.7B model on two head types. Mamba (input-dependent step), larger models and behaviour beyond attention heads are untested. Those are the next steps if this direction is worth pursuing.
 
 ## Reproduce
 ```sh
