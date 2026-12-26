@@ -56,8 +56,32 @@ Against the predictions:
 
 So the probe works on a real model without training: one inference-time knob separates heads that read position (they move, and only through the fast rotary pairs) from heads that read content (they stay). It is one model, two head types, and small random-token tests. `python pretrained.py` (needs Qwen/Qwen3-1.7B in the Hugging Face cache; about 3 minutes on a CPU once loaded).
 
+## Part 4: write the past cold, read it warm, across three model families
+Predictions written before running: [PREDICTIONS_WRITECOLD.md](PREDICTIONS_WRITECOLD.md), which also gives the literature check (the fast-frequency/positional, slow-frequency/semantic split is published: Barbero et al. 2024, arXiv 2410.06205, so part 3's frequency result is a replication). The write/read asymmetry below I did not find in the literature. Its form inside one forward pass came from a second Claude session working on the same disk.
+
+A 64-token context (random segment A, random filler B) gets positions n/s ("written cold"); the next 8 tokens (A again) continue at normal spacing from where the compressed past ends ("read warm"). Only position ids change. A head that attends by time should then land s times further back into the past, less the warm steps (the mixed law (T - L)/s + L, with the warm steps as L). A head that attends by content should not move. Per head, a clock fraction f = 1 for pure time, 0 for pure content, fitted over s = 0.67-1.5 from the mean attended offset into the past. 16 sequences per model.
+
+| | Qwen3-1.7B | SmolLM2-1.7B | Pythia-1B |
+|---|---|---|---|
+| Induction heads with \|f\| < 0.2 | 41/41 | 28/29 | 10/10 |
+| Local heads with 0.7 < f < 1.3 (predicted: all) | 1/64 | 3/90 | 0/20 |
+| Local heads, median f | 0.05 | 0.00 | 0.18 |
+| Heads with at least 20% attention on the past: f near 0 / near 1 / between | 94% / 0% / 5% | 95% / 0% / 3% | 92% / 0% / 8% |
+| Continuation accuracy at s = 0.8, 1, 1.25 (1.5) | 91, 89, 88% (70%) | 80, 80, 79% (54%) | 88, 88, 84% (63%) |
+
+Against the predictions:
+1. **Holds.** Induction heads read content: 79 of 80 heads across the three models stay on their target whatever clock the past was written on.
+2. **Fails.** Local heads were predicted to read time (f near 1). Averaged as pre-registered they barely move (median f 0.00-0.18).
+3. **Holds by its wording, fails in spirit.** Over 90% of heads sit near 0 or 1, but every one of them is near 0. Not one head reads the past purely by rotary time.
+4. **Holds** in all three families (Qwen, Llama-style SmolLM2, GPT-NeoX Pythia with rotary on a quarter of each head).
+5. **Holds** for s = 0.8 and 1.25 (within 6 points); all three drop at s = 1.5.
+
+**After-the-fact analysis (not pre-registered).** Looking only at the first token after the past and only at s >= 1, local heads do move with the clock, by a median 44% (Qwen), 36% (SmolLM2) and 40% (Pythia) of the pure-clock amount; induction heads stay at about 0 in the same analysis. That is close to the 40-60% that the previous-token heads moved in part 3. My reading, untested: a local head takes about half its sense of "recent" from the rotary angle and the rest from a position signal that rotary scaling cannot touch. Transformers are known to learn positional information without any positional encoding, from the causal mask alone (Haviv et al. 2022), so that signal exists. On this reading the L of a real language model is not a fixed latency but a token count it keeps on its own. Testing that would mean comparing with models trained without positional encoding, or ablating the rotary part of a head's scores.
+
+So in these three models, writing the past on a different clock changes almost nothing: content heads do not care, and the heads that look positional count tokens as much as they read the rotary clock. The cooling probe sorts heads cleanly, but it finds no pure clocks. `python writecold.py` (needs the three models in the Hugging Face cache; about 8 minutes on a CPU).
+
 ## What it does not show
-This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer and part 3 one pretrained 1.7B model on two head types. Mamba (input-dependent step), larger models and behaviour beyond attention heads are untested. Those are the next steps if this direction is worth pursuing.
+This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer; parts 3-4 test pretrained models of 1-1.7B parameters on short random-token inputs. Mamba (input-dependent step), larger models and behaviour beyond attention heads are untested. Those are the next steps if this direction is worth pursuing.
 
 ## Reproduce
 ```sh
