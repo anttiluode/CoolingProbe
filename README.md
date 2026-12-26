@@ -98,6 +98,51 @@ Predictions written before running: [PREDICTIONS_NOROT.md](PREDICTIONS_NOROT.md)
 
 So these heads are pure rotary clocks after all; the shortfall is in what part 4's measure sees. My reading, untested: a local head's kernel is a recency bump on top of a broad floor that spreads over the whole finite context, and that floor's weight stays put in token count however the past is clocked, diluting the mean offset. On that reading the "L" of these heads is the finite context, not a counter.
 
+## Part 6: which rotary pairs are clock and which are content
+Predictions written before the run: [PREDICTIONS_FLOOR.md](PREDICTIONS_FLOOR.md). Code: `python floor.py` → `results_floor.json`.
+
+A head's score is a sum over rotary pairs, each turning at its own rate. A reading from Antti's moiré work: a pair whose wavelength is longer than the context barely turns across it, so it acts as content, not as a clock.
+
+- **Test:** freeze sets of pairs by wavelength (give them angle 0 at every position) and measure what each head's attention loses.
+- **Inputs:** 6 long papers, context 64 and 1,024 tokens, last 16 queries.
+- **Models:** Qwen3-1.7B and SmolLM2-1.7B.
+- **Self-check:** the recomputed attention matches each model's own, with a maximum difference of 0.
+
+**Results (part 4's local heads, medians; Qwen / SmolLM2):**
+
+| | context 64 | context 1,024 |
+|---|---|---|
+| freeze pairs with λ > context: change in attention (TV) | 0.36 / 0.36 | 0.41 / 0.67 |
+| freeze pairs with λ ≤ context: recency kept | 63% / 61% | 18% / 16% |
+| freeze band 64 < λ ≤ 1,024: TV | | 0.50 / 0.49 |
+| far-key share (offsets 512–1023 vs 128–511) | | 0.55 / 0.52 |
+
+**Predictions scored:**
+1. **Slow pairs (λ > context) are content: failed.** Freezing them changes attention as much as freezing the fast pairs does.
+2. **Fast pairs (λ ≤ context) are the whole clock: failed at 64** (they carry only about 40% of recency). **Held, just, at 1,024** (18% and 16%, limit 20%).
+3. **The band 64–1,024 matters at long context: the moiré prediction held** (TV 0.50 / 0.49). My competing expectation failed.
+4. **The floor is flat: failed for local heads.** A key 900 tokens back gets about half the share of one 200 back. Across all heads it is flat (0.92 / 1.07).
+
+**Post hoc: where the content starts.** `python floor.py posthoc` → `results_floor_posthoc.json`. I split the slow pairs at 16 times the context, so a "very slow" pair turns less than 22° across it.
+
+| | Qwen 64 | Qwen 1,024 | SmolLM2 64 | SmolLM2 1,024 |
+|---|---|---|---|---|
+| pairs: fast / middle / very slow | 11 / 13 / 40 | 24 / 13 / 27 | 7 / 7 / 18 | 14 / 8 / 10 |
+| freeze very slow (λ > 16 × context): TV | **0.02** | **0.03** | **0.04** | 0.24 |
+| freeze very slow: recency kept | 97% | 96% | 96% | 74% |
+| freeze middle (context < λ ≤ 16 × context): TV | 0.29 | 0.30 | 0.27 | 0.29 |
+| freeze middle: recency kept | 65% | 69% | 70% | 69% |
+
+**Reading.** The moiré reading is right in kind; the cutoff is wrong by a factor of about 16. A head's pairs fall into three bands:
+- **Fast** (λ ≤ context): the sharp recency bump.
+- **Middle** (one to sixteen times the context): they turn only part of a cycle, but a slight turn of a pair with large amplitude adds a smooth downward ramp in score with distance. This is the sloped floor, and it carries about a third of recency.
+- **Very slow** (λ > 16 × context): content. In three of four cases freezing them leaves attention unchanged.
+- **The exception:** SmolLM2 at 1,024 tokens. Its 10 very slow pairs still matter there (TV 0.24); it has fewer, larger pairs (base 130,000, head size 64). Untested why.
+
+Since the bands scale with the context, a pair moves from content to clock as the context grows. Pairs therefore act as clocks across a span of about 16 times the context, not just over the context itself.
+
+**Link to SurpriseClock.** The local heads' floor slopes down, so distant keys are already cheap for them. The dilution that made truncation win in SurpriseClock comes from the other heads, whose floor is flat (all-heads ratio about 1).
+
 ## What it does not show
 This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer; parts 3-4 test pretrained models of 1-1.7B parameters on short random-token inputs. Mamba (input-dependent step), larger models and behaviour beyond attention heads are untested. Those are the next steps if this direction is worth pursuing.
 
