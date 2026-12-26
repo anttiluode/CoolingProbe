@@ -11,7 +11,7 @@ A pulse on input channel j must produce a bump on output channel j, T_j = 12, 16
 |---|---|---|---|---|---|
 | Zero-delay baseline | 0 | -0.05 | **0.04** | 0.04 | 0.04 |
 | Positive control: 6-sample delay line | 6 | 5.97 | 2.18 | **0.04** | 0.03 |
-| Learned causal convolution, width 8 | 3.58 (2.1-4.9 per channel) | 3.12 | 1.51 | **0.49** | 0.69 |
+| Learned causal convolution, width 8 | 3.58 (1.5-5.1 per channel) | 3.12 | 1.51 | **0.49** | 0.69 |
 
 Errors are RMS in samples over all intervals, seeds and s > 1. "Read from cooling" fits one L per arm from intervals 12, 20, 28, 36 and predicts 16, 24, 32, 40 (last column). All models learned their targets (error 0.00 at the training speed). No trained arm stays at T (errors 8-10).
 
