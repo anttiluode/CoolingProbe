@@ -9,7 +9,7 @@ FIT, HELD = [0, 2, 4, 6], [1, 3, 5, 7]          # intervals 12,20,28,36 to fit; 
 out = {}
 for arm in ARMS:
     rows = [r for r in R if r["arm"] == arm]
-    e = {"pure": [], "mixed_measured": [], "none": [], "held_fitL": [], "taught_err": [], "L": [], "loss": []}
+    e = {"pure": [], "mixed_measured": [], "mixed_functional": [], "none": [], "held_fitL": [], "taught_err": [], "L": [], "loss": []}
     for r in rows:
         s, rec, L = r["s"], np.array(r["recalled"]), np.array(r["L_total"])
         e["taught_err"] += list(np.array(r["taught"]) - T)
@@ -19,6 +19,8 @@ for arm in ARMS:
             continue
         e["pure"] += list(rec - T/s)
         e["mixed_measured"] += list(rec - ((T - L)/s + L))
+        Lf = np.array(r["L_func"])
+        e["mixed_functional"] += list(rec - ((T - Lf)/s + Lf))
         e["none"] += list(rec - T)
     # held-out: one L per arm fitted by least squares on the fit intervals across all s>1 runs, then predict held-out
     num = den = 0.0
@@ -37,7 +39,7 @@ for arm in ARMS:
     rms = {k: float(np.sqrt(np.mean(np.square(v)))) for k, v in e.items() if k not in ("L", "loss")}
     out[arm] = dict(rms=rms, L_measured=float(np.mean(e["L"])), L_fit_from_cooling=float(Lfit), max_loss=float(max(e["loss"])))
     print(f"{arm:9s} measured L {np.mean(e['L']):.2f}  fitted L {Lfit:.2f}  | RMS: taught {rms['taught_err']:.2f}  "
-          f"T/s {rms['pure']:.2f}  mixed(measured L) {rms['mixed_measured']:.2f}  no change {rms['none']:.2f}  "
+          f"T/s {rms['pure']:.2f}  mixed(measured L) {rms['mixed_measured']:.2f}  mixed(functional L) {rms['mixed_functional']:.2f}  no change {rms['none']:.2f}  "
           f"held-out {rms['held_fitL']:.2f}")
 print()
 for arm in ARMS:
