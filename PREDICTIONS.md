@@ -15,3 +15,8 @@ Eight input channels, eight output channels. A one-sample pulse on input channel
 Recalled time = peak of the output bump with parabolic interpolation, at dt0. For each arm and s, compare against the prediction (RMS error in samples) and against the two wrong laws (T/s and T). Held-out check: fit a single L per arm from the cooling curves of intervals 12, 20, 28, 36 only, and predict 16, 24, 32, 40.
 
 Predictions: arm 1 follows T/s within 0.5 samples RMS; arm 2 follows (T-6)/s + 6 within 0.5 and T/s is off by more than 1; arm 3 follows the law with measured L_conv better than with L = 0. Any of these failing is reported as a failure.
+
+## Addendum: functional latency (26 December 2026, written before running)
+Gemini pointed out that the energy centroid in `conv_latency()` weights all 16 hidden channels equally, including ones output j barely uses, which pulls it toward the middle of the 0-7 window. Proposed instead: weight each hidden channel and lag by how much output j at its target time depends on it (gradient x activation, |dy_j(T_j)/dz_h(t) * z_h(t)|), measured on the trained model at its training speed, so still independent of the cooling curve. One latency per output channel.
+
+Prediction: in the conv8 arm, predicting each channel's recalled time with its functional latency gives a lower RMS error than with the unweighted centroid (0.49), and the per-channel functional latencies spread more widely than the unweighted ones (1.5-5.1). Baseline and delay arms unchanged.

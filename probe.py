@@ -93,6 +93,23 @@ def conv_latency(net):
     return ((z*lags).sum(1)/z.sum(1)).tolist()
 
 
+def functional_latency(net, dt):
+    """Per output channel j: centroid over lag of |dy_j(T_j)/dz * z| summed over hidden channels (gradient x activation),
+    where z is the input-stage output. Measured at the training speed; independent of the cooling curve."""
+    if not net.convw:
+        return [0.0]*CH
+    u, _ = data()
+    out = []
+    for j, T in enumerate(TARGETS):
+        z = net.front(u[j:j+1]).detach().requires_grad_(True)
+        y = net.mlp(net.ssm(z, dt))
+        y[0, j, START + T].backward()
+        a = (z.grad*z).detach()[0, :, START:START + net.convw].abs().sum(0)      # contribution per lag
+        lags = torch.arange(net.convw).float()
+        out.append(float((a*lags).sum()/a.sum()))
+    return out
+
+
 def run(a):
     arm, s, seed = a
     torch.manual_seed(seed)
@@ -110,8 +127,10 @@ def run(a):
     rec = [float(peak(warm[j, j]) - START) for j in range(CH)]
     fit = [float(peak(same[j, j]) - START) for j in range(CH)]
     Lc = conv_latency(net)
+    Lf = functional_latency(net, dt)
     return dict(arm=arm, s=s, seed=seed, loss=float(loss.detach()), taught=fit, recalled=rec, L_conv=Lc,
-                L_total=[x + ARMS[arm]["delay"] for x in Lc])
+                L_total=[x + ARMS[arm]["delay"] for x in Lc],
+                L_func=[x + ARMS[arm]["delay"] for x in Lf])
 
 
 def main():
