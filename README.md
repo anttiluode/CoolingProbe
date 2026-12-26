@@ -22,8 +22,23 @@ All three predictions held.
 - The third arm is the real result. Given a short convolution it was free to use, the network put a part of every interval there, about 3.6 samples on average. Nothing in the training told it how much. Cooling reads that hidden fixed latency from behaviour alone (3.1, against 3.6 measured from the weights). So **train-slow, test-normal works as a probe that separates the part of a learned timing held in a scalable clock from the part held in fixed computation.**
 - The 0.5 gap is partly the measure's fault. The first latency measure (energy centroid of the convolution's output) weights all 16 hidden channels equally, including ones an output barely uses. Gemini suggested weighting each hidden channel and lag by how much output j at its target time depends on it (gradient x activation, still measured on the trained model at training speed, not from the cooling curve). Prediction written first ([PREDICTIONS.md](PREDICTIONS.md), addendum). Result: the weighted latencies spread wider (1.0-6.0 per channel instead of 1.5-5.1), and predicting each channel's recall with its own weighted latency cuts the error from 0.49 to **0.38** samples. Baseline and delay arms unchanged (0.04). So cooling reads functional latency, the delay the output actually depends on, better than it reads raw weight energy. The remaining 0.38 is plausibly the pointwise MLP and the filter's shape, which a single latency number cannot capture.
 
+## Part 2: a transformer, cooled through its position encoding
+Design proposed by Gemini; predictions written before training: [PREDICTIONS_ROPE.md](PREDICTIONS_ROPE.md). A two-layer, four-head causal transformer whose only sense of position is rotary encoding (RoPE). Cooling = training with every rotation frequency divided by s, testing at normal frequencies. One model learns three tasks at once: **clock** (fire T = 6, 10, 14 or 18 tokens after an anchor), **content** (fire where a token appears for the second time) and **mixed** (fire 6 tokens after a token's second appearance). Two seeds at each s; scored on 512 fresh sequences.
+
+| s | Clock, median fire time for T = 6 / 10 / 14 / 18 (prediction T/s) | Content, shift (prediction 0) | Mixed (prediction 6/s) | Detected within 1 token: clock / content / mixed |
+|---|---|---|---|---|
+| 1 | 6.00 / 10.00 / 14.00 / 18.00 | +0.05 | 6.00 | 100 / 100 / 100% |
+| 1.5 | 4.00 / 6.87 / 9.11 / 12.02 (4, 6.67, 9.33, 12) | +0.03 | 4.00 (4) | 100 / 99-100 / 100% |
+| 2 | 3.00 / 4.99 / 7.00 / 9.00 (3, 5, 7, 9) | -0.01 | 3.00 (3) | 100 / 80-88 / 54-96% |
+
+- **The probe splits clock from content inside one set of weights.** The clock task compresses to T/s, the content task does not move, and the mixed task compresses only its clock part: the content-set start plays the role of L. Medians match all three predictions; at s = 1.5 the clock rounds toward whole tokens, since outputs live on token positions.
+- **Not every prediction held.** The RMS-error criterion failed in one clock run (2.73 tokens at s = 1.5, from a few gross misses, with 100% of trials within one token), and in several content and mixed runs. At s = 2 content detection fell to 80-88% (predicted within 10 points of 100%) and mixed to 54% in one seed.
+- **Why content is not fully immune** (explanation, not tested): with RoPE, even a pure content match is scored through the rotation between the two positions, so a model trained with slow rotation sees every match at test time as if it were twice as far away. The content part keeps its timing but loses some reliability. In a transformer, content and clock are separable in *when*, but not fully in *whether*.
+
+`python rope.py` (6 trainings, about 14 minutes on a CPU), `python analyse_rope.py`.
+
 ## What it does not show
-This is a small linear-time-invariant model on a toy timing task. Whether the law can separate clock from content in Mamba (input-dependent step), in RoPE transformers (positions, not durations) or in trained real-world models is untested. Those are the next steps if this direction is worth pursuing.
+This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer. Whether the law separates clock from content in Mamba (input-dependent step) or in large trained models is untested. Those are the next steps if this direction is worth pursuing.
 
 ## Reproduce
 ```sh
