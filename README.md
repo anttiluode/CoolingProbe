@@ -143,6 +143,36 @@ Since the bands scale with the context, a pair moves from content to clock as th
 
 **Link to SurpriseClock.** The local heads' floor slopes down, so distant keys are already cheap for them. The dilution that made truncation win in SurpriseClock comes from the other heads, whose floor is flat (all-heads ratio about 1).
 
+## Part 7: the clock head writes into the content planes
+Predictions written before the run: [PREDICTIONS_COMPOSITION.md](PREDICTIONS_COMPOSITION.md). Code: `python composition.py` → `results_composition.json`. Weights only.
+
+ClockToContent showed that Qwen3-1.7B's previous-token heads (the clock) feed its induction heads, which are immune to their own clock. Part 6 showed which rotary planes act as content.
+
+**Question:** when a previous-token head writes "the token before", which planes of the induction head's key does it land in?
+
+**Method:** for each of 55 sender → receiver pairs (6 previous-token heads × 12 induction key/value groups, sender earlier), I computed the Elhage-style K-composition resolved by plane and normalised per plane, so a plane with large weights does not win by size alone. Then:
+- **Content preference A:** mean over content planes (wavelength > 16 × context, 35 planes) divided by mean over clock planes (wavelength ≤ context, 16 planes).
+- **Null:** every other head in the sender's layer, writing into the same receiver.
+
+| | result | prediction |
+|---|---|---|
+| 0. whole-head K-composition, previous-token vs other heads (median percentile) | 100 | > 75: **held** (sanity) |
+| 1. content preference A_K, median | 1.20 (other heads: 1.00) | > 1: **held** |
+| 2. A_K percentile against other heads, median | 100 | > 75: **held** |
+| 3. A_Q percentile on the query side, median | 86 | ≤ 75: **failed** |
+
+**Reading.**
+- **Previous-token heads write into the induction key's content planes,** the ones that barely turn over the context. Other heads in the same layers show no such preference (A = 1.00). This is the timing-to-content step, seen in the weights: the clock head uses rotation to pick the token before, then writes that token's identity into planes where position no longer matters. That is why the induction head is immune to its own clock.
+- **The control failed** because of the early-layer senders.
+  - (0,2) is at the 100th percentile for query composition too, whole-head and per plane. In layer 0 it acts more like a general token writer than a dedicated key feeder.
+  - Split after the fact: the two late previous-token heads (15,3) and (20,0) are K-specific, with A_K of 1.39 and 1.51 at the 100th percentile, against a median A_Q percentile of 40.
+  - The early ones are not.
+
+**Caveats:**
+- Weights only; the per-token RMS scalings are exact for plane shares, but nothing here is measured on text.
+- 14–15 other heads per layer make the percentiles coarse.
+- One model.
+
 ## What it does not show
 This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer; parts 3-4 test pretrained models of 1-1.7B parameters on short random-token inputs. Mamba (input-dependent step), larger models and behaviour beyond attention heads are untested. Those are the next steps if this direction is worth pursuing.
 
