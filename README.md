@@ -76,9 +76,27 @@ Against the predictions:
 4. **Holds** in all three families (Qwen, Llama-style SmolLM2, GPT-NeoX Pythia with rotary on a quarter of each head).
 5. **Holds** for s = 0.8 and 1.25 (within 6 points); all three drop at s = 1.5.
 
-**After-the-fact analysis (not pre-registered).** Looking only at the first token after the past and only at s >= 1, local heads do move with the clock, by a median 44% (Qwen), 36% (SmolLM2) and 40% (Pythia) of the pure-clock amount; induction heads stay at about 0 in the same analysis. That is close to the 40-60% that the previous-token heads moved in part 3. My reading, untested: a local head takes about half its sense of "recent" from the rotary angle and the rest from a position signal that rotary scaling cannot touch. Transformers are known to learn positional information without any positional encoding, from the causal mask alone (Haviv et al. 2022), so that signal exists. On this reading the L of a real language model is not a fixed latency but a token count it keeps on its own. Testing that would mean comparing with models trained without positional encoding, or ablating the rotary part of a head's scores.
+**After-the-fact analysis (not pre-registered).** Looking only at the first token after the past and only at s >= 1, local heads do move with the clock, by a median 44% (Qwen), 36% (SmolLM2) and 40% (Pythia) of the pure-clock amount; induction heads stay at about 0 in the same analysis. That is close to the 40-60% that the previous-token heads moved in part 3. My reading, untested: a local head takes about half its sense of "recent" from the rotary angle and the rest from a position signal that rotary scaling cannot touch. Transformers are known to learn positional information without any positional encoding, from the causal mask alone (Haviv et al. 2022), so that signal exists. On this reading the L of a real language model is not a fixed latency but a token count it keeps on its own. **Withdrawn in part 5:** without the rotation these heads lose their recency entirely. Testing that would mean comparing with models trained without positional encoding, or ablating the rotary part of a head's scores.
 
 So in these three models, writing the past on a different clock changes almost nothing: content heads do not care, and the heads that look positional count tokens as much as they read the rotary clock. The cooling probe sorts heads cleanly, but it finds no pure clocks. `python writecold.py` (needs the three models in the Hugging Face cache; about 8 minutes on a CPU).
+
+## Part 5: take the rotation out, and what the 40% really is
+Predictions written before running: [PREDICTIONS_NOROT.md](PREDICTIONS_NOROT.md). Part 4's local heads moved only about 40% as far as a pure rotary clock would. I guessed the rest came from position information in the hidden states (token counting through the causal mask). Test: same inputs and heads as part 4, normal positions; each head's attention recomputed from the layer's own input with the rotation left out of queries and keys, everything upstream unchanged. Self-check: recomputing with the rotation reproduces the model's attention exactly (maximum difference 0). `python norot.py`.
+
+| | Qwen3-1.7B (27 local heads) | SmolLM2-1.7B (15) |
+|---|---|---|
+| Recency kept without rotation, median | 3% | 3% |
+| Heads still at over twice the uniform share on the last 8 tokens | 0 | 0 |
+| Correlation of kept recency with part 4's clock fraction (Spearman) | -0.43 | -0.52 |
+
+1. **Fails, decisively.** Without the rotation these heads attend almost uniformly. Their sense of "recent" comes from the rotation alone; there is no hidden token counter in them. The token-count reading I gave in part 4 is withdrawn.
+3. The predicted negative correlation appears, but on values near zero, so it carries little weight.
+
+**What explains the 40% instead (after the fact, not pre-registered).** `python kernel.py`. For each local head I computed its score as a smooth function of time offset, averaged over the context's keys (the query rotated by any offset, fractional included). Two findings:
+- The score is smooth between whole tokens (the largest deviation at half-token offsets is 2% of its range), so compressing the past onto fractional positions does not read garbage.
+- Feeding that kernel alone, with no other position source, into a simulation of part 4 reproduces the partial movement: clock fraction 0.49 simulated vs 0.44 measured (Qwen), 0.58 vs 0.36 (SmolLM2), head-by-head correlation 0.86 and 0.84.
+
+So these heads are pure rotary clocks after all; the shortfall is in what part 4's measure sees. My reading, untested: a local head's kernel is a recency bump on top of a broad floor that spreads over the whole finite context, and that floor's weight stays put in token count however the past is clocked, diluting the mean offset. On that reading the "L" of these heads is the finite context, not a counter.
 
 ## What it does not show
 This is a small linear-time-invariant model on a toy timing task. Part 2 tests a toy RoPE transformer; parts 3-4 test pretrained models of 1-1.7B parameters on short random-token inputs. Mamba (input-dependent step), larger models and behaviour beyond attention heads are untested. Those are the next steps if this direction is worth pursuing.
